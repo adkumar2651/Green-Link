@@ -1345,6 +1345,13 @@
             }
         }
         /* === END === */
+
+        /* === GREEN LINK ADDITION: role-based visibility === */
+        body.role-recycler .kabadiwala-only,
+        body.role-kabadiwala .recycler-only {
+            display: none !important;
+        }
+        /* === END === */
     </style>
 </head>
 
@@ -3558,6 +3565,36 @@
         };
 
         glUpdateRoleUI();
+        // === END ===
+
+        // === GREEN LINK ADDITION: apply role-specific visibility ===
+        document.querySelector('#view-inventory > .card[onclick="toggleScanner()"]')
+            .classList.add('kabadiwala-only');
+        const glCollectionCard = [...document.querySelectorAll('#view-inventory > .card')]
+            .find(card => card.querySelector('h3')?.textContent.includes('Submit Waste for Pickup'));
+        if (glCollectionCard) glCollectionCard.classList.add('kabadiwala-only');
+        document.getElementById('scannerOverlay').classList.add('kabadiwala-only');
+        glRatesNav.classList.add('recycler-only');
+        glRatesView.classList.add('recycler-only');
+
+        const glOriginalRoleUI = window.glUpdateRoleUI;
+        window.glUpdateRoleUI = function () {
+            glOriginalRoleUI();
+            document.body.classList.toggle('role-recycler', glRole === 'Recycler');
+            document.body.classList.toggle('role-kabadiwala', glRole === 'Kabadiwala');
+        };
+        glUpdateRoleUI();
+
+        glRoleButtons.Recycler.addEventListener('click', () => {
+            if (glRole !== 'Recycler') return;
+            const scannerOpen = document.getElementById('scannerOverlay').style.display === 'flex';
+            const inventoryVisible = !document.getElementById('view-inventory').classList.contains('hidden');
+            if (!scannerOpen && !inventoryVisible) return;
+            closeScanner();
+            const dashboardNav = [...document.querySelectorAll('.sidebar .nav-item')]
+                .find(item => item.getAttribute('onclick')?.includes("'dashboard'"));
+            glOriginalSwitchView('dashboard', dashboardNav);
+        });
         // === END ===
     </script>
 </body>
