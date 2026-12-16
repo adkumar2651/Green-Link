@@ -3596,6 +3596,798 @@
             glOriginalSwitchView('dashboard', dashboardNav);
         });
         // === END ===
+
+        // === GREEN LINK ADDITION: company selection and shop settlement ===
+        allowedCategories.add('Cardboard');
+        allowedCategories.add('Mixed Waste');
+        categoryRates['Mixed Waste'] = Number((
+            (categoryRates.Cardboard + categoryRates.Plastic + categoryRates.Paper + categoryRates.Metal) / 4
+        ).toFixed(2));
+
+        const GL_COMPANY_FLOW = 'company-sale';
+        const glDemoCompanies = [
+            {
+                id: 'city-recycling-demo',
+                name: 'City Recycling Co-op (demo)',
+                rates: { Cardboard: 3, Plastic: 22, Paper: 11, Metal: 32 },
+                minimumKg: MIN_QUANTITY_KG,
+                pickupEta: 'Pickup window: about 30 minutes'
+            },
+            {
+                id: 'community-materials-demo',
+                name: 'Community Materials Hub (demo)',
+                rates: { Cardboard: 2.5, Plastic: 23, Paper: 12, Metal: 34 },
+                minimumKg: MIN_QUANTITY_KG,
+                pickupEta: 'Pickup window: about 45 minutes'
+            }
+        ];
+
+        const glCompanyOffersView = document.createElement('div');
+        glCompanyOffersView.id = 'view-company-offers';
+        glCompanyOffersView.className = 'dashboard-grid view-section hidden kabadiwala-only';
+        const glCompanyOffersCard = document.createElement('section');
+        glCompanyOffersCard.className = 'card col-span-4';
+        const glCompanyOffersTitle = document.createElement('h2');
+        glCompanyOffersTitle.className = 'card-title';
+        glCompanyOffersTitle.textContent = 'Available Recycling Companies';
+        const glCompanyOffersIntro = document.createElement('p');
+        glCompanyOffersIntro.style.cssText = 'color:var(--text-muted);font-size:.85rem;margin:-8px 0 20px;';
+        glCompanyOffersIntro.textContent = 'Compare demo rates and estimated totals. No company is assigned until you choose an offer.';
+        const glCompanyOffersNote = document.createElement('p');
+        glCompanyOffersNote.style.cssText = 'color:var(--neon-gold);font-size:.8rem;margin:0 0 16px;';
+        glCompanyOffersNote.textContent = 'Sample company offers for this browser demo; pickup and payments are simulated.';
+        const glCompanyOffersList = document.createElement('div');
+        glCompanyOffersList.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;';
+        glCompanyOffersCard.append(glCompanyOffersTitle, glCompanyOffersIntro, glCompanyOffersNote, glCompanyOffersList);
+        glCompanyOffersView.appendChild(glCompanyOffersCard);
+        document.querySelector('.main-content').appendChild(glCompanyOffersView);
+        let glOfferTransactionId = null;
+
+        const glDashboardStatsCard = document.createElement('section');
+        glDashboardStatsCard.className = 'card col-span-2';
+        const glDashboardStatsTitle = document.createElement('h3');
+        glDashboardStatsTitle.className = 'card-title';
+        glDashboardStatsTitle.textContent = 'FAIR TRADE DEMO';
+        const glDashboardStatsDetails = document.createElement('div');
+        glDashboardStatsDetails.className = 'history-details';
+        const glDashboardStatsNote = document.createElement('p');
+        glDashboardStatsNote.style.cssText = 'color:var(--neon-gold);font-size:.8rem;';
+        glDashboardStatsNote.textContent = 'Demo ledger only. No real funds are transferred.';
+        glDashboardStatsCard.append(glDashboardStatsTitle, glDashboardStatsDetails, glDashboardStatsNote);
+        document.getElementById('view-dashboard').appendChild(glDashboardStatsCard);
+
+        const glSwitchToRecyclerButton = document.createElement('button');
+        glSwitchToRecyclerButton.type = 'button';
+        glSwitchToRecyclerButton.className = 'scanner-button primary';
+        glSwitchToRecyclerButton.textContent = 'Switch to Recycler';
+        glSwitchToRecyclerButton.style.cssText = 'width:100%;margin-top:12px;';
+        glSwitchToRecyclerButton.hidden = true;
+        const glPickupModalContent = document.querySelector('#pickupDemoModal .modal-content');
+        glPickupModalContent.style.maxHeight = 'calc(100vh - 32px)';
+        glPickupModalContent.style.overflowY = 'auto';
+        glPickupModalContent.appendChild(glSwitchToRecyclerButton);
+
+        function glGetCompanyTransactions() {
+            return glRequests.filter(request => request && request.flowType === GL_COMPANY_FLOW);
+        }
+
+        function glWithCompanyStatus(transaction, status) {
+            if (transaction.status === status) return transaction;
+            return {
+                ...transaction,
+                status,
+                statusHistory: [
+                    ...(Array.isArray(transaction.statusHistory) ? transaction.statusHistory : []),
+                    { status, time: new Date().toISOString() }
+                ]
+            };
+        }
+
+        function glCompanyRate(rates, category) {
+            const rate = Number(rates[category]);
+            if (Number.isFinite(rate) && rate > 0) return rate;
+            if (category === 'Mixed Waste') {
+                const materialRates = ['Plastic', 'Paper', 'Metal', 'Cardboard']
+                    .map(name => Number(rates[name]))
+                    .filter(value => Number.isFinite(value) && value > 0);
+                if (materialRates.length) {
+                    return materialRates.reduce((total, value) => total + value, 0) / materialRates.length;
+                }
+            }
+            return Number(transactionFallbackRate(category)) || 0;
+        }
+
+        function transactionFallbackRate(category) {
+            return Number(categoryRates[category]) || Number(categoryRates['Plastic']) || 0;
+        }
+
+        function glCalculateCompanyPayout(categories, totalWeight, rates) {
+            const materialCategories = categories.filter(category => category !== 'Mixed Waste');
+            const payoutCategories = materialCategories.length ? materialCategories : ['Mixed Waste'];
+            const validRates = payoutCategories
+                .map(category => glCompanyRate(rates, category))
+                .filter(rate => Number.isFinite(rate) && rate > 0);
+            const fallbackRate = validRates.length
+                ? validRates.reduce((total, rate) => total + rate, 0) / validRates.length
+                : 0;
+            let assignedWeight = 0;
+            const breakdown = payoutCategories.map((category, index) => {
+                const weightKg = index === payoutCategories.length - 1
+                    ? Number((totalWeight - assignedWeight).toFixed(2))
+                    : Number((totalWeight / payoutCategories.length).toFixed(2));
+                assignedWeight += weightKg;
+                const rate = glCompanyRate(rates, category) || fallbackRate;
+                return {
+                    category,
+                    weightKg,
+                    rate,
+                    total: Number((weightKg * rate).toFixed(2))
+                };
+            });
+            return {
+                breakdown,
+                total: Number(breakdown.reduce((sum, item) => sum + item.total, 0).toFixed(2))
+            };
+        }
+
+        function glBuildCompanyOffers(transaction) {
+            const companies = glDemoCompanies.map(company => ({
+                ...company,
+                rates: { ...company.rates }
+            }));
+            if (glPostedRates.isPosted) {
+                companies.push({
+                    id: 'your-posted-recycler-shop',
+                    name: 'Your Recycler Shop (posted rates)',
+                    rates: { ...glPostedRates.rates },
+                    minimumKg: glPostedRates.minimumKg,
+                    pickupEta: 'Pickup window set by your shop'
+                });
+            }
+            return companies.map(company => {
+                const estimate = glCalculateCompanyPayout(
+                    transaction.categories,
+                    transaction.estimatedWeight,
+                    company.rates
+                );
+                return { ...company, estimatedBreakdown: estimate.breakdown, estimatedTotal: estimate.total };
+            }).sort((left, right) => right.estimatedTotal - left.estimatedTotal);
+        }
+
+        function glReplaceCompanyTransaction(transactionId, update) {
+            const transaction = glRequests.find(item => item.id === transactionId && item.flowType === GL_COMPANY_FLOW);
+            if (!transaction) return false;
+            const updated = update({ ...transaction });
+            return glSaveRequests(glRequests.map(item => item.id === transactionId ? updated : item));
+        }
+
+        function glDisplayCategory(transaction) {
+            if (transaction.categories.includes('Mixed Waste') || transaction.categories.length > 1) {
+                const detected = transaction.categories.filter(category => category !== 'Mixed Waste');
+                return detected.length ? `Mixed Waste (${detected.join(' + ')})` : 'Mixed Waste';
+            }
+            return transaction.categories[0] || 'Waste';
+        }
+
+        function glRenderCompanyOffers(transactionId = glOfferTransactionId) {
+            glOfferTransactionId = transactionId;
+            glCompanyOffersList.replaceChildren();
+            const transaction = glRequests.find(item => item.id === transactionId && item.flowType === GL_COMPANY_FLOW);
+            if (!transaction) {
+                const empty = document.createElement('p');
+                empty.className = 'card';
+                empty.textContent = 'No active company offer request. Scan waste and enter its weight to compare offers.';
+                glCompanyOffersList.appendChild(empty);
+                return;
+            }
+            const headingText = `${glDisplayCategory(transaction)} · ${transaction.estimatedWeight} kg`;
+            glCompanyOffersIntro.textContent = transaction.status === 'Pending'
+                ? `Compare offers for ${headingText}. Choose whichever company benefits you most; no offer is preselected.`
+                : `Company selection for ${headingText} is already confirmed.`;
+
+            if (transaction.status !== 'Pending') {
+                const selected = document.createElement('article');
+                selected.className = 'card';
+                const selectedTitle = document.createElement('h3');
+                selectedTitle.className = 'card-title';
+                selectedTitle.textContent = transaction.selectedCompany?.name || 'Company not selected';
+                const selectedStatus = document.createElement('p');
+                selectedStatus.textContent = `Status: ${transaction.status}`;
+                const historyButton = document.createElement('button');
+                historyButton.type = 'button';
+                historyButton.className = 'scanner-button';
+                historyButton.textContent = 'View transaction history';
+                historyButton.addEventListener('click', () => {
+                    const nav = [...document.querySelectorAll('.sidebar .nav-item')]
+                        .find(item => item.getAttribute('onclick')?.includes("'history'"));
+                    glOriginalSwitchView('history', nav);
+                });
+                selected.append(selectedTitle, selectedStatus, historyButton);
+                glCompanyOffersList.appendChild(selected);
+                return;
+            }
+
+            for (const offer of transaction.companyOffers || []) {
+                const card = document.createElement('article');
+                card.className = 'card';
+                const title = document.createElement('h3');
+                title.className = 'card-title';
+                title.style.color = '#fff';
+                title.textContent = offer.name;
+                const eta = document.createElement('p');
+                eta.style.cssText = 'color:var(--text-muted);font-size:.8rem;margin-bottom:12px;';
+                eta.textContent = offer.pickupEta;
+                const rateDetails = document.createElement('div');
+                rateDetails.className = 'history-details';
+                const materialCategories = transaction.categories.filter(category => category !== 'Mixed Waste');
+                const displayedCategories = materialCategories.length ? materialCategories : ['Mixed Waste'];
+                for (const category of displayedCategories) {
+                    rateDetails.appendChild(createDetail(
+                        `${category} rate`,
+                        `${formatINR(glCompanyRate(offer.rates, category))} per kg`
+                    ));
+                }
+                const estimate = document.createElement('p');
+                estimate.style.cssText = 'color:#fff;font-weight:700;margin:12px 0;';
+                estimate.textContent = `Estimated total: ${formatINR(offer.estimatedTotal)}`;
+                const minimum = Number(offer.minimumKg) || MIN_QUANTITY_KG;
+                const belowMinimum = Number(transaction.estimatedWeight) < minimum;
+                const minimumText = document.createElement('p');
+                minimumText.style.cssText = 'color:var(--text-muted);font-size:.8rem;';
+                minimumText.textContent = `Minimum quantity: ${minimum} kg`;
+                const breakdown = document.createElement('div');
+                breakdown.className = 'history-controls';
+                breakdown.style.cssText = 'display:block;';
+                for (const line of offer.estimatedBreakdown) {
+                    const detail = document.createElement('p');
+                    detail.style.cssText = 'color:var(--text-muted);font-size:.8rem;margin:5px 0;';
+                    detail.textContent = `${line.category}: ${line.weightKg} kg × ${formatINR(line.rate)}/kg`;
+                    breakdown.appendChild(detail);
+                }
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'scanner-button primary';
+                button.textContent = belowMinimum ? `Below ${minimum} kg minimum` : 'Choose this company';
+                button.disabled = belowMinimum;
+                button.addEventListener('click', () => glSelectCompany(transaction.id, offer.id));
+                card.append(title, eta, rateDetails, estimate, minimumText, breakdown, button);
+                glCompanyOffersList.appendChild(card);
+            }
+        }
+
+        function glOpenCompanyOffers(transactionId) {
+            glRenderCompanyOffers(transactionId);
+            switchView('company-offers', null);
+        }
+
+        const glSwitchViewWithRates = window.switchView;
+        window.switchView = function (viewId, navEl) {
+            if (viewId !== 'company-offers') return glSwitchViewWithRates(viewId, navEl);
+            if (glRole !== 'Kabadiwala' || !glCanAct('Kabadiwala', 'create')) {
+                glShowFeedback('Company offers are available to an active Kabadiwala request.', true);
+                return;
+            }
+            glRenderCompanyOffers();
+            document.querySelectorAll('.view-section').forEach(section => section.classList.add('hidden'));
+            glCompanyOffersView.classList.remove('hidden');
+            document.getElementById('pageHeader').textContent = 'Choose a Recycling Company';
+            document.getElementById('pageSubheader').textContent = 'Compare category rates and estimated pickup value.';
+            document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
+            if (window.innerWidth <= 1024) closeSidebar();
+        };
+
+        function glSelectCompany(transactionId, companyId) {
+            if (glRole !== 'Kabadiwala' || !glCanAct('Kabadiwala', 'create')) {
+                glShowFeedback('Only an active Kabadiwala can choose a company for this request.', true);
+                return;
+            }
+            const transaction = glRequests.find(item => item.id === transactionId && item.flowType === GL_COMPANY_FLOW);
+            const company = transaction?.companyOffers?.find(offer => offer.id === companyId);
+            if (!transaction || transaction.status !== 'Pending' || !company) return;
+            if (transaction.estimatedWeight < company.minimumKg) {
+                glShowFeedback(`This company requires at least ${company.minimumKg} kg.`, true);
+                return;
+            }
+            let updated = glWithCompanyStatus(transaction, 'Company Selected');
+            updated.selectedCompany = {
+                id: company.id,
+                name: company.name,
+                rates: {
+                    ...company.rates,
+                    'Mixed Waste': glCompanyRate(company.rates, 'Mixed Waste')
+                },
+                minimumKg: company.minimumKg,
+                pickupEta: company.pickupEta
+            };
+            updated.ratesUsed = { ...updated.selectedCompany.rates };
+            updated.companySelectedAt = new Date().toISOString();
+            updated = glWithCompanyStatus(updated, 'Pickup Confirmed');
+            updated.pickupConfirmedAt = new Date().toISOString();
+            updated.switchPromptAt = Date.now() + 30 * 1000;
+            updated.myWeightConfirmed = false;
+            updated.recyclerWeight = null;
+            updated.recyclerWeightConfirmed = false;
+            updated.weightConfirmedBy = [];
+            updated.discrepancyAcceptedBy = [];
+            if (!glReplaceCompanyTransaction(transactionId, () => updated)) return;
+            showPickupDemoDialog(
+                'Pickup Confirmed!',
+                `${company.name} has been selected for your pickup.`,
+                `DEMO pickup ${company.pickupEta.toLowerCase()}. Your selected rates are saved with this transaction; no money is transferred.`,
+                null
+            );
+            glScheduleRecyclerSwitchPrompt(updated);
+            const historyNav = [...document.querySelectorAll('.sidebar .nav-item')]
+                .find(item => item.getAttribute('onclick')?.includes("'history'"));
+            glOriginalSwitchView('history', historyNav);
+        }
+
+        function glScheduleRecyclerSwitchPrompt(transaction) {
+            if (!transaction || !transaction.switchPromptAt || transaction.recyclerModeSwitchedAt) return;
+            const delay = Math.max(0, Number(transaction.switchPromptAt) - Date.now());
+            window.setTimeout(() => {
+                const current = glRequests.find(item => item.id === transaction.id && item.flowType === GL_COMPANY_FLOW);
+                if (!current || current.status === 'Payment Completed' || current.recyclerModeSwitchedAt) return;
+                if (glRole === 'Recycler') {
+                    glReplaceCompanyTransaction(current.id, item => ({
+                        ...item,
+                        recyclerModeSwitchedAt: new Date().toISOString()
+                    }));
+                    return;
+                }
+                if (!current.switchPromptShownAt) {
+                    glReplaceCompanyTransaction(current.id, item => ({
+                        ...item,
+                        switchPromptShownAt: new Date().toISOString()
+                    }));
+                }
+                glSwitchToRecyclerButton.dataset.transactionId = current.id;
+                showPickupDemoDialog(
+                    'Kabadiwala pickup handoff complete',
+                    'You can now operate as a Recycler and receive waste at your shop.',
+                    'Your transaction history is saved. Shop weight verification and the simulated payment can continue in Recycler mode.',
+                    null
+                );
+                glSwitchToRecyclerButton.hidden = false;
+            }, delay);
+        }
+
+        glSwitchToRecyclerButton.addEventListener('click', () => {
+            const transactionId = glSwitchToRecyclerButton.dataset.transactionId;
+            if (transactionId) {
+                glReplaceCompanyTransaction(transactionId, transaction => ({
+                    ...transaction,
+                    recyclerModeSwitchedAt: new Date().toISOString()
+                }));
+            }
+            glSwitchToRecyclerButton.hidden = true;
+            closePickupDemoDialog();
+            glSetRole('Recycler');
+            const dashboardNav = [...document.querySelectorAll('.sidebar .nav-item')]
+                .find(item => item.getAttribute('onclick')?.includes("'dashboard'"));
+            glOriginalSwitchView('dashboard', dashboardNav);
+            glShowFeedback('Recycler mode enabled. Your pending shop transaction is in Activity History.');
+        });
+
+        const glOriginalPickupDialog = window.showPickupDemoDialog;
+        window.showPickupDemoDialog = function (...args) {
+            glSwitchToRecyclerButton.hidden = true;
+            glOriginalPickupDialog(...args);
+        };
+
+        function glRenderCompanyTransactionCard(transaction) {
+            const card = document.createElement('article');
+            card.className = 'card history-activity';
+            card.dataset.glRequestId = transaction.id;
+            const heading = document.createElement('h3');
+            heading.className = 'card-title';
+            heading.style.color = '#fff';
+            heading.textContent = `${glDisplayCategory(transaction)} · ${transaction.selectedCompany?.name || 'Company offer pending'}`;
+            card.appendChild(heading);
+
+            const transactionDetails = document.createElement('div');
+            transactionDetails.className = 'history-details';
+            const date = new Date(transaction.time);
+            transactionDetails.append(
+                createDetail('Transaction ID', transaction.id),
+                createDetail('Status', transaction.status),
+                createDetail('Kabadiwala weight', `${transaction.myWeight} kg`),
+                createDetail('Selected company', transaction.selectedCompany?.name || 'Not selected'),
+                createDetail('Pickup address', transaction.pickupLocation),
+                createDetail('Date and time', Number.isNaN(date.getTime()) ? 'Date unavailable' : date.toLocaleString())
+            );
+            if (transaction.recyclerWeight != null) {
+                transactionDetails.appendChild(createDetail('Recycler shop weight', `${transaction.recyclerWeight} kg`));
+            }
+            if (transaction.diffPercent != null) {
+                transactionDetails.appendChild(createDetail('Weight difference', `${transaction.diffPercent.toFixed(2)}%`));
+            }
+            if (transaction.finalWeight != null) {
+                transactionDetails.appendChild(createDetail('Agreed weight (average)', `${transaction.finalWeight} kg`));
+            }
+            if (transaction.paymentAmount != null) {
+                transactionDetails.appendChild(createDetail('Simulated payment', formatINR(transaction.paymentAmount)));
+            }
+            card.appendChild(transactionDetails);
+
+            if (Array.isArray(transaction.statusHistory) && transaction.statusHistory.length) {
+                const timeline = document.createElement('p');
+                timeline.className = 'history-controls';
+                timeline.style.cssText = 'color:var(--text-muted);font-size:.8rem;overflow-wrap:anywhere;';
+                timeline.textContent = `Status history: ${transaction.statusHistory.map(item => item.status).join(' → ')}`;
+                card.appendChild(timeline);
+            }
+            if (transaction.selectedCompany) {
+                const rates = document.createElement('p');
+                rates.className = 'history-controls';
+                rates.style.cssText = 'color:var(--text-muted);font-size:.8rem;overflow-wrap:anywhere;';
+                const rateCategories = transaction.categories.filter(category => category !== 'Mixed Waste');
+                rates.textContent = `Saved company rates: ${(rateCategories.length ? rateCategories : ['Mixed Waste'])
+                    .map(category => `${category} ${formatINR(glCompanyRate(transaction.ratesUsed, category))}/kg`)
+                    .join(' · ')}`;
+                card.appendChild(rates);
+            }
+
+            if (transaction.status === 'Pending' && glRole === 'Kabadiwala') {
+                const review = document.createElement('button');
+                review.type = 'button';
+                review.className = 'scanner-button primary';
+                review.textContent = 'Review company offers';
+                review.addEventListener('click', () => glOpenCompanyOffers(transaction.id));
+                card.appendChild(review);
+            }
+
+            if (transaction.status === 'Flagged: weight mismatch') {
+                const warning = document.createElement('p');
+                warning.className = 'history-controls';
+                warning.setAttribute('role', 'alert');
+                warning.style.cssText = 'padding:10px;border:1px solid var(--neon-alert);border-radius:8px;color:var(--neon-alert);overflow-wrap:anywhere;';
+                warning.textContent = `Discrepancy: ${transaction.diffPercent.toFixed(2)}% exceeds ${TOLERANCE_PERCENT}%. Both parties must explicitly confirm before payout.`;
+                card.appendChild(warning);
+            }
+
+            if (transaction.status === 'Pickup Confirmed' || transaction.status === 'Flagged: weight mismatch') {
+                if (glRole === 'Recycler' && transaction.recyclerWeight == null) {
+                    glRenderShopWeightInput(card, transaction);
+                }
+                if (transaction.recyclerWeight != null) {
+                    glRenderCompanyWeightConfirmation(card, transaction);
+                }
+                if (transaction.status === 'Flagged: weight mismatch') {
+                    glRenderFaultControl(card, transaction);
+                }
+            }
+            if (transaction.status === 'Payment Completed' && Array.isArray(transaction.payoutBreakdown)) {
+                glRenderPayoutBreakdown(card, transaction);
+                const receiptNote = document.createElement('p');
+                receiptNote.className = 'history-controls';
+                receiptNote.style.cssText = 'color:var(--neon-gold);font-size:.8rem;';
+                receiptNote.textContent = `One shared demo ledger entry (${transaction.paymentLedgerId}); no real financial transfer occurred.`;
+                card.appendChild(receiptNote);
+            }
+            return card;
+        }
+
+        function glRenderShopWeightInput(card, transaction) {
+            const controls = document.createElement('div');
+            controls.className = 'history-controls';
+            const label = document.createElement('label');
+            label.textContent = 'Recycler shop weight (kg)';
+            const input = document.createElement('input');
+            input.type = 'number';
+            input.min = '0.01';
+            input.max = '10000';
+            input.step = '0.01';
+            input.inputMode = 'decimal';
+            input.dataset.glShopWeight = '';
+            input.setAttribute('aria-label', 'Recycler shop weight in kilograms');
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'scanner-button primary';
+            button.dataset.glCompanyAction = 'record-shop-weight';
+            button.textContent = 'Record shop weight';
+            const allowed = glCanAct('Recycler', 'confirm');
+            input.disabled = !allowed;
+            button.disabled = !allowed;
+            controls.append(label, input, button);
+            card.appendChild(controls);
+        }
+
+        function glRenderCompanyWeightConfirmation(card, transaction) {
+            const mismatch = Number(transaction.diffPercent) > TOLERANCE_PERCENT;
+            const confirmerList = mismatch ? transaction.discrepancyAcceptedBy : transaction.weightConfirmedBy;
+            const confirmations = Array.isArray(confirmerList) ? confirmerList : [];
+            const role = glRole;
+            if (!['Kabadiwala', 'Recycler'].includes(role) || confirmations.includes(role)) return;
+            const controls = document.createElement('div');
+            controls.className = 'history-controls';
+            const note = document.createElement('span');
+            note.textContent = mismatch
+                ? `${role}: confirm that you accept this weight discrepancy.`
+                : `${role}: confirm the agreed shop weight.`;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'scanner-button primary';
+            button.dataset.glCompanyAction = 'confirm-weight';
+            button.textContent = mismatch ? 'Confirm discrepancy & weight' : `Confirm ${role} weight`;
+            button.disabled = !glCanAct(role, 'confirm');
+            controls.append(note, button);
+            card.appendChild(controls);
+        }
+
+        const glOriginalRenderRequestsHistoryForCompany = window.glRenderRequestsHistory;
+        window.glRenderRequestsHistory = function () {
+            glOriginalRenderRequestsHistoryForCompany();
+            const list = document.getElementById('historyList');
+            for (const card of [...list.querySelectorAll('[data-gl-request-id]')]) {
+                if (glRequests.some(item => item.id === card.dataset.glRequestId && item.flowType === GL_COMPANY_FLOW)) {
+                    card.remove();
+                }
+            }
+            [...glGetCompanyTransactions()]
+                .sort((left, right) => new Date(right.time) - new Date(left.time))
+                .forEach(transaction => list.appendChild(glRenderCompanyTransactionCard(transaction)));
+        };
+
+        function glUpdateRoleDemoWallet() {
+            const legacyRewards = activities.reduce((total, activity) => total + (Number(activity.confirmedReward) || 0), 0);
+            const completed = glGetCompanyTransactions().filter(transaction =>
+                transaction.status === 'Payment Completed' && transaction.paymentLedgerId === transaction.id);
+            const transactionNet = completed.reduce((total, transaction) =>
+                total + (glRole === 'Kabadiwala' ? 1 : -1) * (Number(transaction.paymentAmount) || 0), 0);
+            cash = Number((legacyRewards + transactionNet).toFixed(2));
+            const balance = document.getElementById('cashBalance');
+            balance.textContent = formatINR(cash);
+            balance.title = `${glRole} demo wallet. Simulated only; no money is transferred.`;
+            balance.setAttribute('aria-label', `${glRole} demo wallet balance; simulated only, no money is transferred`);
+        }
+
+        function glUpdateWorkflowDashboard() {
+            const transactions = glGetCompanyTransactions();
+            const completed = transactions.filter(item => item.status === 'Payment Completed');
+            const pending = transactions.filter(item => item.status !== 'Payment Completed').length;
+            const value = completed.reduce((total, item) => total + (Number(item.paymentAmount) || 0), 0);
+            const details = [
+                createDetail('Company transactions', String(transactions.length)),
+                createDetail(glRole === 'Recycler' ? 'Incoming shop transactions' : 'Pending pickups', String(pending)),
+                createDetail(
+                    glRole === 'Recycler' ? 'Demo shop spend' : 'Demo sales total',
+                    formatINR(glRole === 'Recycler' ? -value : value)
+                )
+            ];
+            glDashboardStatsDetails.replaceChildren(...details);
+        }
+
+        const glBaseRoleUIForCompanyFlow = window.glUpdateRoleUI;
+        window.glUpdateRoleUI = function () {
+            glBaseRoleUIForCompanyFlow();
+            glUpdateRoleDemoWallet();
+            glUpdateWorkflowDashboard();
+        };
+
+        const glBaseWalletForCompanyFlow = window.updateWalletUI;
+        window.updateWalletUI = function (options) {
+            glBaseWalletForCompanyFlow(options);
+            glUpdateRoleDemoWallet();
+        };
+
+        const glBaseSaveRequestsForCompanyFlow = window.glSaveRequests;
+        window.glSaveRequests = function (nextRequests) {
+            const saved = glBaseSaveRequestsForCompanyFlow(nextRequests);
+            if (saved) {
+                glUpdateRoleDemoWallet();
+                glUpdateWorkflowDashboard();
+            }
+            return saved;
+        };
+
+        const glBaseResetDemoDataForCompanyFlow = window.glResetDemoData;
+        window.glResetDemoData = function () {
+            glBaseResetDemoDataForCompanyFlow();
+            if (glRequests.length === 0) {
+                closePickupDemoDialog();
+                glSwitchToRecyclerButton.hidden = true;
+                glOfferTransactionId = null;
+                glRenderCompanyOffers(null);
+            }
+        };
+
+        function glCreateCompanyTransaction(categories, estimatedWeight, pickupLocation, imageName) {
+            const time = new Date().toISOString();
+            const transaction = {
+                id: createActivityId(),
+                flowType: GL_COMPANY_FLOW,
+                source: 'Photo scan company sale',
+                categories: [...categories],
+                displayCategory: categories.length > 1 ? 'Mixed Waste' : categories[0],
+                estimatedWeight,
+                myWeight: estimatedWeight,
+                recyclerWeight: null,
+                pickupLocation,
+                imageName,
+                status: 'Pending',
+                statusHistory: [{ status: 'Pending', time }],
+                time,
+                createdAt: time,
+                companyOffers: []
+            };
+            transaction.companyOffers = glBuildCompanyOffers(transaction);
+            return transaction;
+        }
+
+        const glOriginalConfirmScanForCompanyFlow = window.confirmScan;
+        window.confirmScan = function () {
+            if (!pendingScan) return glOriginalConfirmScanForCompanyFlow();
+            if (glRole !== 'Kabadiwala' || !glCanAct('Kabadiwala', 'create')) {
+                setScannerStatus('Switch to an active Kabadiwala role to request pickup.', true);
+                return;
+            }
+            const pickupLocation = document.getElementById('scannerPickupAddress').value.trim();
+            if (!pickupLocation) {
+                setScannerStatus('Enter the pickup address before requesting collection.', true);
+                document.getElementById('scannerPickupAddress').focus();
+                return;
+            }
+            const estimatedWeight = Number(glEstimatedWeightInput.value);
+            if (!Number.isFinite(estimatedWeight) || estimatedWeight <= 0 || estimatedWeight > 10000) {
+                setScannerStatus('Enter an estimated total weight greater than 0 and no more than 10,000 kg.', true);
+                glEstimatedWeightInput.focus();
+                return;
+            }
+            if (estimatedWeight < glPostedRates.minimumKg) {
+                setScannerStatus(`Recycler minimum is ${glPostedRates.minimumKg} kg`, true);
+                glEstimatedWeightInput.focus();
+                return;
+            }
+            const transaction = glCreateCompanyTransaction(
+                pendingScan.categories,
+                estimatedWeight,
+                pickupLocation,
+                pendingScan.imageName
+            );
+            if (!glSaveRequests([transaction, ...glRequests])) return;
+            pendingScan = null;
+            closeScanner();
+            glOpenCompanyOffers(transaction.id);
+            showPickupDemoDialog(
+                'Recycling companies are available',
+                'A recycling company has responded and is available to come for pickup.',
+                'Compare all offers and choose your preferred company. No company is assigned until you select one.',
+                null
+            );
+        };
+
+        function glHandleShopWeight(transactionId, card) {
+            const transaction = glRequests.find(item => item.id === transactionId && item.flowType === GL_COMPANY_FLOW);
+            if (!transaction || transaction.status !== 'Pickup Confirmed' || glRole !== 'Recycler'
+                || !glCanAct('Recycler', 'confirm') || transaction.recyclerWeight != null) return;
+            const input = card.querySelector('[data-gl-shop-weight]');
+            const recyclerWeight = Number(input.value);
+            if (!Number.isFinite(recyclerWeight) || recyclerWeight <= 0 || recyclerWeight > 10000) {
+                glShowFeedback('Enter a shop weight greater than 0 and no more than 10,000 kg.', true);
+                input.focus();
+                return;
+            }
+            let updated = {
+                ...transaction,
+                recyclerWeight: Number(recyclerWeight.toFixed(2)),
+                recyclerWeightRecordedAt: new Date().toISOString(),
+                weightConfirmedBy: [],
+                discrepancyAcceptedBy: []
+            };
+            updated.diffPercent = Number((Math.abs(updated.recyclerWeight - updated.myWeight) / updated.recyclerWeight * 100).toFixed(2));
+            if (updated.diffPercent > TOLERANCE_PERCENT) {
+                updated = glWithCompanyStatus(updated, 'Flagged: weight mismatch');
+            }
+            if (!glReplaceCompanyTransaction(transactionId, () => updated)) return;
+            if (updated.diffPercent > TOLERANCE_PERCENT) {
+                glShowFeedback(`Discrepancy warning: ${updated.diffPercent.toFixed(2)}% difference. Both parties must confirm before payout.`, true);
+            } else {
+                glShowFeedback(`Shop weight recorded (${updated.diffPercent.toFixed(2)}% variation). Both parties must confirm.`);
+            }
+        }
+
+        function glConfirmCompanyWeight(transactionId) {
+            const transaction = glRequests.find(item => item.id === transactionId && item.flowType === GL_COMPANY_FLOW);
+            if (!transaction || !['Pickup Confirmed', 'Flagged: weight mismatch'].includes(transaction.status)
+                || transaction.recyclerWeight == null || !glCanAct(glRole, 'confirm')) return;
+            const mismatch = Number(transaction.diffPercent) > TOLERANCE_PERCENT;
+            const field = mismatch ? 'discrepancyAcceptedBy' : 'weightConfirmedBy';
+            const confirmations = Array.isArray(transaction[field]) ? transaction[field] : [];
+            if (confirmations.includes(glRole)) return;
+            const updated = { ...transaction, [field]: [...confirmations, glRole] };
+            if (!glReplaceCompanyTransaction(transactionId, () => updated)) return;
+            glTryCompleteCompanyTransaction(transactionId);
+        }
+
+        function glTryCompleteCompanyTransaction(transactionId) {
+            const transaction = glRequests.find(item => item.id === transactionId && item.flowType === GL_COMPANY_FLOW);
+            if (!transaction || transaction.status === 'Payment Completed' || transaction.paymentLedgerId === transaction.id) return;
+            const mismatch = Number(transaction.diffPercent) > TOLERANCE_PERCENT;
+            const confirmations = mismatch ? transaction.discrepancyAcceptedBy : transaction.weightConfirmedBy;
+            if (!Array.isArray(confirmations) || !['Kabadiwala', 'Recycler'].every(role => confirmations.includes(role))) return;
+            if (mismatch && !transaction.strikeApplied) {
+                glShowFeedback('Assign the discrepancy fault and apply the required strike before completing the demo payment.', true);
+                return;
+            }
+            const finalWeight = Number(((transaction.myWeight + transaction.recyclerWeight) / 2).toFixed(2));
+            const selectedRates = transaction.selectedCompany?.rates || transaction.ratesUsed || {};
+            const payout = glCreatePayoutBreakdown({
+                ...transaction,
+                recyclerWeight: finalWeight,
+                ratesUsed: selectedRates,
+                fallbackAverageRate: glCompanyRate(selectedRates, 'Mixed Waste')
+            });
+            let updated = glWithCompanyStatus(transaction, 'Weight Verified');
+            updated.finalWeight = finalWeight;
+            updated.ratesUsed = { ...selectedRates };
+            updated.payoutBreakdown = payout.breakdown;
+            updated.payoutTotal = payout.payoutTotal;
+            updated.paymentAmount = payout.payoutTotal;
+            updated = glWithCompanyStatus(updated, 'Payment Completed');
+            updated.paymentCompletedAt = new Date().toISOString();
+            updated.paymentLedgerId = transaction.id;
+            updated.walletEntries = [
+                { transactionId: transaction.id, role: 'Kabadiwala', amount: payout.payoutTotal },
+                { transactionId: transaction.id, role: 'Recycler', amount: -payout.payoutTotal }
+            ];
+            if (!glReplaceCompanyTransaction(transactionId, () => updated)) return;
+            glUpdateRoleDemoWallet();
+            showPickupDemoDialog(
+                'Demo payment completed',
+                `${formatINR(payout.payoutTotal)} was recorded for ${transaction.selectedCompany?.name || 'the selected company'}.`,
+                'Simulated wallet entries were updated for both roles using one transaction ID. No real funds were transferred.',
+                null
+            );
+        }
+
+        document.getElementById('historyList').addEventListener('click', event => {
+            const companyButton = event.target.closest('button[data-gl-company-action]');
+            if (companyButton) {
+                const card = companyButton.closest('[data-gl-request-id]');
+                const transactionId = card?.dataset.glRequestId;
+                if (!transactionId) return;
+                if (companyButton.dataset.glCompanyAction === 'record-shop-weight') {
+                    glHandleShopWeight(transactionId, card);
+                }
+                if (companyButton.dataset.glCompanyAction === 'confirm-weight') {
+                    glConfirmCompanyWeight(transactionId);
+                }
+                return;
+            }
+            const strikeButton = event.target.closest('button[data-gl-action="apply-strike"]');
+            const card = strikeButton?.closest('[data-gl-request-id]');
+            if (card && glRequests.some(item => item.id === card.dataset.glRequestId && item.flowType === GL_COMPANY_FLOW)) {
+                window.setTimeout(() => glTryCompleteCompanyTransaction(card.dataset.glRequestId), 0);
+            }
+        });
+
+        glRoleButtons.Recycler.addEventListener('click', () => {
+            if (glRole !== 'Recycler') return;
+            const offersVisible = !glCompanyOffersView.classList.contains('hidden');
+            if (!offersVisible) return;
+            const dashboardNav = [...document.querySelectorAll('.sidebar .nav-item')]
+                .find(item => item.getAttribute('onclick')?.includes("'dashboard'"));
+            glOriginalSwitchView('dashboard', dashboardNav);
+        });
+
+        const glBaseIdentifyWasteForCompanyFlow = window.identifyWaste;
+        window.identifyWaste = async function (file) {
+            await glBaseIdentifyWasteForCompanyFlow(file);
+            if (pendingScan && pendingScan.categories.length > 1) {
+                document.getElementById('identifiedCategory').textContent =
+                    `Detected: Mixed Waste (${pendingScan.categories.join(' + ')})`;
+            }
+        };
+
+        glUpdateRoleUI();
+        glUpdateRoleDemoWallet();
+        glUpdateWorkflowDashboard();
+        glRenderRequestsHistory();
+        glGetCompanyTransactions()
+            .filter(transaction => transaction.status !== 'Payment Completed')
+            .forEach(glScheduleRecyclerSwitchPrompt);
+        // === END ===
     </script>
 </body>
 
