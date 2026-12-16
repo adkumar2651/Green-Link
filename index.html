@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Green Link | Sustainable Retail Command Center</title>
+    <title>Green Link | Fair Prices for Kabadiwalas</title>
 
     <!-- Libraries -->
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
@@ -1263,6 +1263,88 @@
                 grid-template-columns: 1fr;
             }
         }
+
+        /* === GREEN LINK FONT FIX === */
+        [aria-label="Demo role"],
+        #glFeedback,
+        #glAccessBanner,
+        #view-posted-rates,
+        #historyList [data-gl-request-id] {
+            font-family: inherit;
+        }
+
+        #view-posted-rates .card-title {
+            color: var(--text-muted);
+            display: flex;
+            font-family: 'Outfit', sans-serif;
+            font-size: 0.85rem;
+            font-weight: 700;
+            align-items: center;
+            gap: 10px;
+            letter-spacing: 1.5px;
+            margin: 0 0 20px;
+            text-transform: uppercase;
+        }
+
+        [aria-label="Demo role"] button,
+        #view-posted-rates button,
+        #historyList [data-gl-request-id] button,
+        #profileModal button.scanner-button {
+            font-family: inherit;
+        }
+
+        #view-posted-rates input,
+        #glEstimatedWeight,
+        #historyList [data-gl-request-id] input,
+        #historyList [data-gl-request-id] select {
+            font-family: inherit;
+        }
+
+        #historyList [data-gl-request-id] .history-controls > label {
+            color: var(--text-muted);
+            font-size: 0.8rem;
+            font-weight: 400;
+        }
+
+        #historyList [data-gl-request-id] select[data-gl-fault-role] {
+            font-family: inherit;
+            font-size: 0.9rem;
+        }
+
+        #glFeedback,
+        #glAccessBanner {
+            font-size: 0.85rem;
+            line-height: 1.4;
+            overflow-wrap: anywhere;
+        }
+
+        #view-posted-rates .card-title,
+        #view-posted-rates p,
+        #historyList [data-gl-request-id] p,
+        #historyList [data-gl-request-id] strong {
+            overflow-wrap: anywhere;
+        }
+
+        @media (max-width: 430px) {
+            [aria-label="Demo role"] {
+                margin-left: 0 !important;
+                margin-right: 0 !important;
+            }
+
+            #view-posted-rates .card {
+                padding: 18px;
+            }
+
+            #view-posted-rates input,
+            #glEstimatedWeight {
+                min-width: 0;
+            }
+
+            #historyList [data-gl-request-id] .history-controls {
+                min-width: 0;
+            }
+        }
+        /* === END === */
     </style>
 </head>
 
@@ -1292,7 +1374,7 @@
                 <h4 style="margin-top: 10px; color: var(--neon-green);">Verified Recycler</h4>
             </div>
             <div class="form-group">
-                <label class="form-label">Shop Name</label>
+                <label class="form-label">Kabadiwala Name</label>
                 <input type="text" class="form-input" id="shopNameInput" value="Green Link Shop">
             </div>
             <div class="form-group">
@@ -1554,7 +1636,7 @@
             </div>
 
             <div class="card col-span-2">
-                <h3 class="card-title">IOT BIN STATUS</h3>
+                <h3 class="card-title">IOT BIN STATUS (demo data)</h3>
                 <div style="margin-bottom: 20px;">
                     <div style="display: flex; justify-content: space-between; margin-bottom: 5px; font-size: 0.9rem;">
                         <span>PET Plastic</span><span style="color: var(--neon-green);">65%</span>
@@ -2702,6 +2784,781 @@
                 duration: 2500, direction: 'alternate', loop: true, easing: 'easeInOutSine'
             });
         };
+
+        // === GREEN LINK ADDITION: role and posted rates UI ===
+        const TOLERANCE_PERCENT = 3;
+        const SUSPEND_DAYS = 7;
+        const BAN_AFTER_STRIKES = 3;
+        const MIN_QUANTITY_KG = 50;
+        const GL_ROLE_KEY = 'greenLinkFairRole';
+        const GL_RATES_KEY = 'greenLinkFairRates';
+        const GL_REQUESTS_KEY = 'greenLinkFairRequests';
+        const GL_FRAUD_KEY = 'greenLinkFairFraud';
+        const GL_CATEGORIES = ['Cardboard', 'Plastic', 'Paper', 'Metal'];
+        const GL_DEFAULT_RATES = { Cardboard: 2, Plastic: 20, Paper: 10, Metal: 30 };
+
+        let glRole = 'Kabadiwala';
+        let glPostedRates = {
+            rates: { ...GL_DEFAULT_RATES },
+            minimumKg: MIN_QUANTITY_KG,
+            isPosted: false
+        };
+        let glRequests = [];
+        let glFraud = {
+            Kabadiwala: { strikes: 0, suspendedUntil: null, banned: false },
+            Recycler: { strikes: 0, suspendedUntil: null, banned: false, processedRequestIds: [] }
+        };
+        glFraud.Kabadiwala.processedRequestIds = [];
+
+        const glTopBar = document.querySelector('.top-bar');
+        const glFeedback = document.createElement('div');
+        glFeedback.id = 'glFeedback';
+        glFeedback.setAttribute('role', 'status');
+        glFeedback.style.cssText = 'display:none;margin:0 0 16px;padding:12px 16px;border:1px solid var(--glass-border);border-radius:12px;background:rgba(15,23,42,.75);color:var(--text-muted);';
+        glTopBar.insertAdjacentElement('afterend', glFeedback);
+
+        function glShowFeedback(message, isError = false) {
+            glFeedback.textContent = message || '';
+            glFeedback.style.display = message ? 'block' : 'none';
+            glFeedback.style.color = isError ? 'var(--neon-alert)' : 'var(--text-muted)';
+            glFeedback.style.borderColor = isError ? 'var(--neon-alert)' : 'var(--glass-border)';
+        }
+
+        function glReadValue(key, fallback) {
+            try {
+                const stored = localStorage.getItem(key);
+                return stored === null ? fallback : JSON.parse(stored);
+            } catch (error) {
+                console.error(`Green Link demo data could not be read (${key}):`, error.message);
+                glShowFeedback('Demo data could not be read from this browser. Check local storage settings.', true);
+                return fallback;
+            }
+        }
+
+        function glWriteValue(key, value) {
+            try {
+                localStorage.setItem(key, JSON.stringify(value));
+                return true;
+            } catch (error) {
+                console.error(`Green Link demo data could not be saved (${key}):`, error.message);
+                glShowFeedback('Demo data was not saved. Enable browser local storage and try again.', true);
+                return false;
+            }
+        }
+
+        function glReadRole() {
+            const stored = glReadValue(GL_ROLE_KEY, 'Kabadiwala');
+            return stored === 'Recycler' ? 'Recycler' : 'Kabadiwala';
+        }
+
+        function glReadPostedRates() {
+            const stored = glReadValue(GL_RATES_KEY, null);
+            if (!stored || stored.isPosted !== true || !stored.rates || typeof stored.rates !== 'object') {
+                return { rates: { ...GL_DEFAULT_RATES }, minimumKg: MIN_QUANTITY_KG, isPosted: false };
+            }
+            const rates = {};
+            for (const category of GL_CATEGORIES) {
+                const rate = Number(stored.rates[category]);
+                if (!Number.isFinite(rate) || rate <= 0) {
+                    glShowFeedback('Saved posted rates are invalid. Please review and save them again.', true);
+                    return { rates: { ...GL_DEFAULT_RATES }, minimumKg: MIN_QUANTITY_KG, isPosted: false };
+                }
+                rates[category] = rate;
+            }
+            const minimumKg = Number(stored.minimumKg);
+            if (!Number.isFinite(minimumKg) || minimumKg < MIN_QUANTITY_KG) {
+                glShowFeedback('Saved recycler minimum is invalid. Please review and save it again.', true);
+                return { rates: { ...GL_DEFAULT_RATES }, minimumKg: MIN_QUANTITY_KG, isPosted: false };
+            }
+            return { rates, minimumKg, isPosted: true };
+        }
+
+        glRole = glReadRole();
+        glPostedRates = glReadPostedRates();
+
+        const glRoleSwitch = document.createElement('div');
+        glRoleSwitch.setAttribute('aria-label', 'Demo role');
+        glRoleSwitch.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto;margin-right:16px;';
+        const glRoleLabel = document.createElement('span');
+        glRoleLabel.textContent = 'Demo role';
+        glRoleLabel.style.cssText = 'color:var(--text-muted);font-size:.8rem;font-weight:600;';
+        glRoleSwitch.appendChild(glRoleLabel);
+        const glRoleButtons = {};
+        for (const role of ['Kabadiwala', 'Recycler']) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'scanner-button';
+            button.textContent = role;
+            button.addEventListener('click', () => glSetRole(role));
+            glRoleButtons[role] = button;
+            glRoleSwitch.appendChild(button);
+        }
+        glTopBar.insertBefore(glRoleSwitch, glTopBar.querySelector('.wallet-badge'));
+
+        function glRenderRoleSwitch() {
+            for (const role of ['Kabadiwala', 'Recycler']) {
+                const button = glRoleButtons[role];
+                button.setAttribute('aria-pressed', String(glRole === role));
+                button.style.borderColor = glRole === role ? 'var(--neon-green)' : '';
+                button.style.color = glRole === role ? '#0b1120' : '';
+                button.style.background = glRole === role ? 'var(--neon-green)' : '';
+                button.disabled = glRole === role;
+            }
+        }
+
+        const glRatesNav = document.createElement('li');
+        glRatesNav.className = 'nav-item';
+        glRatesNav.id = 'glRatesNav';
+        glRatesNav.innerHTML = '<i class="fa-solid fa-tags"></i> Posted Rates';
+        glRatesNav.addEventListener('click', function () {
+            switchView('posted-rates', glRatesNav);
+        });
+        const glDashboardNav = [...document.querySelectorAll('.sidebar .nav-item')]
+            .find(item => item.getAttribute('onclick') && item.getAttribute('onclick').includes("'dashboard'"));
+        glDashboardNav.insertAdjacentElement('afterend', glRatesNav);
+
+        const glRatesView = document.createElement('div');
+        glRatesView.id = 'view-posted-rates';
+        glRatesView.className = 'dashboard-grid view-section hidden';
+        const glRatesCard = document.createElement('section');
+        glRatesCard.className = 'card col-span-4';
+        const glRatesTitle = document.createElement('h2');
+        glRatesTitle.className = 'card-title';
+        glRatesTitle.textContent = 'Recycler Posted Rates';
+        const glRatesDescription = document.createElement('p');
+        glRatesDescription.style.cssText = 'color:var(--text-muted);font-size:.85rem;margin:-8px 0 20px;';
+        glRatesDescription.textContent = 'Set the public demo rate per kilogram and minimum pickup quantity. No money is transferred.';
+        const glRatesForm = document.createElement('div');
+        glRatesForm.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;';
+        const glRateInputs = {};
+        for (const category of GL_CATEGORIES) {
+            const group = document.createElement('div');
+            group.className = 'form-group';
+            const label = document.createElement('label');
+            label.className = 'form-label';
+            label.htmlFor = `glRate${category}`;
+            label.textContent = `${category} rate (INR/kg)`;
+            const input = document.createElement('input');
+            input.className = 'form-input';
+            input.id = `glRate${category}`;
+            input.type = 'number';
+            input.min = '0.01';
+            input.step = '0.01';
+            input.inputMode = 'decimal';
+            input.value = String(GL_DEFAULT_RATES[category]);
+            glRateInputs[category] = input;
+            group.append(label, input);
+            glRatesForm.appendChild(group);
+        }
+        const glMinimumGroup = document.createElement('div');
+        glMinimumGroup.className = 'form-group';
+        const glMinimumLabel = document.createElement('label');
+        glMinimumLabel.className = 'form-label';
+        glMinimumLabel.htmlFor = 'glMinimumQuantity';
+        glMinimumLabel.textContent = 'Minimum quantity (kg)';
+        const glMinimumInput = document.createElement('input');
+        glMinimumInput.className = 'form-input';
+        glMinimumInput.id = 'glMinimumQuantity';
+        glMinimumInput.type = 'number';
+        glMinimumInput.min = String(MIN_QUANTITY_KG);
+        glMinimumInput.step = '1';
+        glMinimumInput.value = String(MIN_QUANTITY_KG);
+        glMinimumGroup.append(glMinimumLabel, glMinimumInput);
+        glRatesForm.appendChild(glMinimumGroup);
+        const glRatesError = document.createElement('p');
+        glRatesError.id = 'glRatesError';
+        glRatesError.setAttribute('role', 'alert');
+        glRatesError.style.cssText = 'color:var(--neon-alert);min-height:1.2em;margin:8px 0;';
+        const glSaveRatesButton = document.createElement('button');
+        glSaveRatesButton.type = 'button';
+        glSaveRatesButton.className = 'scanner-button primary';
+        glSaveRatesButton.textContent = 'Save Posted Rates';
+        glRatesCard.append(glRatesTitle, glRatesDescription, glRatesForm, glRatesError, glSaveRatesButton);
+        glRatesView.appendChild(glRatesCard);
+        document.querySelector('.main-content').appendChild(glRatesView);
+
+        function glRenderRatesForm() {
+            for (const category of GL_CATEGORIES) {
+                glRateInputs[category].value = String(glPostedRates.rates[category]);
+            }
+            glMinimumInput.value = String(glPostedRates.minimumKg);
+            glRatesError.textContent = glPostedRates.isPosted
+                ? 'Posted rates are active for new collection requests.'
+                : 'Default rates are shown until you save and post them.';
+            glRatesError.style.color = glPostedRates.isPosted ? 'var(--neon-green)' : 'var(--text-muted)';
+        }
+
+        function glSavePostedRates() {
+            if (glRole !== 'Recycler' || !glCanAct('Recycler', 'post-rate')) {
+                glShowFeedback('Recycler rate changes are blocked for this role.', true);
+                return;
+            }
+            const minimumKg = Number(glMinimumInput.value);
+            if (!Number.isFinite(minimumKg) || minimumKg < MIN_QUANTITY_KG) {
+                glRatesError.textContent = `Minimum quantity must be at least ${MIN_QUANTITY_KG} kg.`;
+                glRatesError.style.color = 'var(--neon-alert)';
+                return;
+            }
+            const rates = {};
+            for (const category of GL_CATEGORIES) {
+                const rate = Number(glRateInputs[category].value);
+                if (!Number.isFinite(rate) || rate <= 0) {
+                    glRatesError.textContent = `Enter a rate greater than 0 for ${category}.`;
+                    glRatesError.style.color = 'var(--neon-alert)';
+                    return;
+                }
+                rates[category] = rate;
+            }
+            const nextRates = { rates, minimumKg, isPosted: true };
+            if (!glWriteValue(GL_RATES_KEY, nextRates)) return;
+            glPostedRates = nextRates;
+            glRenderRatesForm();
+            if (typeof glRefreshScanQuote === 'function') glRefreshScanQuote();
+            glShowFeedback('Recycler posted rates saved on this device.');
+        }
+        glSaveRatesButton.addEventListener('click', glSavePostedRates);
+
+        const glResetButton = document.createElement('button');
+        glResetButton.type = 'button';
+        glResetButton.className = 'scanner-button';
+        glResetButton.textContent = 'Reset demo data';
+        glResetButton.style.cssText = 'width:100%;margin-top:12px;border-color:var(--neon-alert);color:var(--neon-alert);';
+        glResetButton.addEventListener('click', glResetDemoData);
+        const glProfileModalContent = document.querySelector('#profileModal .modal-content');
+        glProfileModalContent.style.maxHeight = 'calc(100vh - 32px)';
+        glProfileModalContent.style.overflowY = 'auto';
+        glProfileModalContent.appendChild(glResetButton);
+
+        const glOriginalSwitchView = window.switchView;
+        window.switchView = function (viewId, navEl) {
+            if (viewId !== 'posted-rates') return glOriginalSwitchView(viewId, navEl);
+            if (glRole !== 'Recycler') {
+                glShowFeedback('Posted Rates is available only in Recycler mode.', true);
+                return;
+            }
+            glRenderRatesForm();
+            document.querySelectorAll('.view-section').forEach(section => section.classList.add('hidden'));
+            glRatesView.classList.remove('hidden');
+            document.getElementById('pageHeader').textContent = 'Posted Rates';
+            document.getElementById('pageSubheader').textContent = 'Set transparent recycler rates and minimum quantity.';
+            document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
+            navEl.classList.add('active');
+            if (window.innerWidth <= 1024) closeSidebar();
+        };
+
+        glRenderRoleSwitch();
+        glRenderRatesForm();
+        // === END ===
+
+        // === GREEN LINK ADDITION: demo storage and scanner requests ===
+        const glAccessBanner = document.createElement('div');
+        glAccessBanner.id = 'glAccessBanner';
+        glAccessBanner.setAttribute('role', 'status');
+        glAccessBanner.style.cssText = 'display:none;margin:0 0 16px;padding:12px 16px;border:1px solid var(--neon-alert);border-radius:12px;background:rgba(127,29,29,.28);color:var(--neon-alert);font-weight:700;';
+        glFeedback.insertAdjacentElement('afterend', glAccessBanner);
+
+        function glDefaultFraud() {
+            return {
+                Kabadiwala: { strikes: 0, suspendedUntil: null, banned: false, processedRequestIds: [] },
+                Recycler: { strikes: 0, suspendedUntil: null, banned: false, processedRequestIds: [] }
+            };
+        }
+
+        function glReadRequests() {
+            const stored = glReadValue(GL_REQUESTS_KEY, []);
+            if (!Array.isArray(stored)) {
+                glShowFeedback('Saved demo requests are invalid. Reset demo data to continue.', true);
+                return [];
+            }
+            return stored.filter(request =>
+                request
+                && typeof request.id === 'string'
+                && Array.isArray(request.categories)
+                && typeof request.status === 'string'
+                && typeof request.time === 'string');
+        }
+
+        function glReadFraud() {
+            const stored = glReadValue(GL_FRAUD_KEY, null);
+            const result = glDefaultFraud();
+            if (!stored || typeof stored !== 'object') return result;
+            for (const role of ['Kabadiwala', 'Recycler']) {
+                const record = stored[role];
+                if (!record || typeof record !== 'object') continue;
+                const strikes = Number(record.strikes);
+                result[role] = {
+                    strikes: Number.isInteger(strikes) && strikes >= 0 ? strikes : 0,
+                    suspendedUntil: typeof record.suspendedUntil === 'string' ? record.suspendedUntil : null,
+                    banned: record.banned === true,
+                    processedRequestIds: Array.isArray(record.processedRequestIds)
+                        ? record.processedRequestIds.filter(id => typeof id === 'string')
+                        : []
+                };
+            }
+            return result;
+        }
+
+        function glIsSuspended(role) {
+            const until = Date.parse(glFraud[role].suspendedUntil || '');
+            return Number.isFinite(until) && until > Date.now();
+        }
+
+        function glCanAct(role, action) {
+            const record = glFraud[role];
+            if (!record || record.banned) return false;
+            if (glIsSuspended(role) && (action === 'create' || action === 'confirm')) return false;
+            return true;
+        }
+
+        function glUpdateRoleUI() {
+            glRenderRoleSwitch();
+            glRatesNav.style.display = glRole === 'Recycler' ? 'flex' : 'none';
+            const record = glFraud[glRole];
+            if (record.banned) {
+                glAccessBanner.textContent = `${glRole}: Permanently banned. All actions are blocked in this demo.`;
+                glAccessBanner.style.display = 'block';
+            } else if (glIsSuspended(glRole)) {
+                glAccessBanner.textContent = `${glRole} ID suspended until ${new Date(record.suspendedUntil).toLocaleString()}.`;
+                glAccessBanner.style.display = 'block';
+            } else {
+                glAccessBanner.style.display = 'none';
+            }
+            glRenderRequestsHistory();
+        }
+
+        function glResetDemoData() {
+            if (!confirm('Reset only Green Link fair-pricing demo data on this device?')) return;
+            let cleared = true;
+            for (const key of [GL_ROLE_KEY, GL_RATES_KEY, GL_REQUESTS_KEY, GL_FRAUD_KEY]) {
+                try {
+                    localStorage.removeItem(key);
+                } catch (error) {
+                    console.error(`Green Link demo data could not be cleared (${key}):`, error.message);
+                    cleared = false;
+                }
+            }
+            if (!cleared) {
+                glShowFeedback('Some demo data could not be cleared. Check browser local storage settings.', true);
+                return;
+            }
+            glRole = 'Kabadiwala';
+            glPostedRates = { rates: { ...GL_DEFAULT_RATES }, minimumKg: MIN_QUANTITY_KG, isPosted: false };
+            glRequests = [];
+            glFraud = glDefaultFraud();
+            glRenderRatesForm();
+            glUpdateRoleUI();
+            glShowFeedback('Fair-pricing demo data reset. Existing Green Link activity history was kept.');
+            const dashboardNav = [...document.querySelectorAll('.sidebar .nav-item')]
+                .find(item => item.getAttribute('onclick') && item.getAttribute('onclick').includes("'dashboard'"));
+            glOriginalSwitchView('dashboard', dashboardNav);
+        }
+
+        function glSetRole(role) {
+            if (role !== 'Kabadiwala' && role !== 'Recycler') return;
+            if (!glWriteValue(GL_ROLE_KEY, role)) return;
+            glRole = role;
+            glUpdateRoleUI();
+            if (role !== 'Recycler' && !glRatesView.classList.contains('hidden')) {
+                const dashboardNav = [...document.querySelectorAll('.sidebar .nav-item')]
+                    .find(item => item.getAttribute('onclick') && item.getAttribute('onclick').includes("'dashboard'"));
+                glOriginalSwitchView('dashboard', dashboardNav);
+            }
+        }
+
+        glRequests = glReadRequests();
+        glFraud = glReadFraud();
+
+        const glEstimatedWeightGroup = document.createElement('div');
+        glEstimatedWeightGroup.className = 'form-group';
+        glEstimatedWeightGroup.style.cssText = 'width:100%;margin-top:14px;';
+        const glEstimatedWeightLabel = document.createElement('label');
+        glEstimatedWeightLabel.className = 'form-label';
+        glEstimatedWeightLabel.htmlFor = 'glEstimatedWeight';
+        glEstimatedWeightLabel.textContent = 'Estimated total weight (kg)';
+        const glEstimatedWeightInput = document.createElement('input');
+        glEstimatedWeightInput.className = 'form-input';
+        glEstimatedWeightInput.id = 'glEstimatedWeight';
+        glEstimatedWeightInput.type = 'number';
+        glEstimatedWeightInput.min = '0.01';
+        glEstimatedWeightInput.max = '10000';
+        glEstimatedWeightInput.step = '0.01';
+        glEstimatedWeightInput.inputMode = 'decimal';
+        glEstimatedWeightInput.placeholder = 'Enter estimated total weight';
+        glEstimatedWeightGroup.append(glEstimatedWeightLabel, glEstimatedWeightInput);
+        document.getElementById('scannerResult').appendChild(glEstimatedWeightGroup);
+
+        function glRefreshScanQuote() {
+            if (!pendingScan) return;
+            const rateText = glPostedRates.isPosted
+                ? `Posted rates: ${pendingScan.categories.map(category => `${category} ${formatINR(glPostedRates.rates[category])}/kg`).join(' · ')}`
+                : `Estimated average rate: ${formatINR(pendingScan.averageRate)} per kg`;
+            document.getElementById('identifiedRate').textContent = rateText;
+        }
+
+        const glOriginalIdentifyWaste = window.identifyWaste;
+        window.identifyWaste = async function (file) {
+            await glOriginalIdentifyWaste(file);
+            glEstimatedWeightInput.value = '';
+            glRefreshScanQuote();
+        };
+
+        const glOriginalResetScanner = window.resetScanner;
+        window.resetScanner = function () {
+            glOriginalResetScanner();
+            glEstimatedWeightInput.value = '';
+        };
+
+        function glSaveRequests(nextRequests) {
+            if (!glWriteValue(GL_REQUESTS_KEY, nextRequests)) return false;
+            glRequests = nextRequests;
+            glRenderRequestsHistory();
+            return true;
+        }
+
+        window.confirmScan = function () {
+            if (!pendingScan) return;
+            if (glRole !== 'Kabadiwala') {
+                setScannerStatus('Switch to Kabadiwala mode to create a collection request.', true);
+                return;
+            }
+            if (!glCanAct('Kabadiwala', 'create')) {
+                setScannerStatus('Kabadiwala requests are blocked while this ID is suspended or banned.', true);
+                return;
+            }
+            const pickupLocation = document.getElementById('scannerPickupAddress').value.trim();
+            if (!pickupLocation) {
+                setScannerStatus('Enter the pickup address before requesting collection.', true);
+                document.getElementById('scannerPickupAddress').focus();
+                return;
+            }
+            const estimatedWeight = Number(glEstimatedWeightInput.value);
+            if (!Number.isFinite(estimatedWeight) || estimatedWeight <= 0 || estimatedWeight > 10000) {
+                setScannerStatus('Enter an estimated total weight greater than 0 and no more than 10,000 kg.', true);
+                glEstimatedWeightInput.focus();
+                return;
+            }
+            if (glPostedRates.isPosted && estimatedWeight < glPostedRates.minimumKg) {
+                setScannerStatus(`Recycler minimum is ${glPostedRates.minimumKg} kg`, true);
+                glEstimatedWeightInput.focus();
+                return;
+            }
+            const createdAt = new Date().toISOString();
+            const request = {
+                id: createActivityId(),
+                categories: [...pendingScan.categories],
+                ratesUsed: glPostedRates.isPosted
+                    ? Object.fromEntries(pendingScan.categories.map(category => [category, glPostedRates.rates[category]]))
+                    : {},
+                fallbackAverageRate: pendingScan.averageRate,
+                postedMinimumKg: glPostedRates.isPosted ? glPostedRates.minimumKg : null,
+                estimatedWeight,
+                pickupLocation,
+                imageName: pendingScan.imageName,
+                status: 'Pending weighing',
+                time: createdAt,
+                createdAt,
+                myWeight: null,
+                recyclerWeight: null,
+                strikeApplied: false
+            };
+            if (!glSaveRequests([request, ...glRequests])) return;
+
+            pendingScan = null;
+            closeScanner();
+            showPickupDemoDialog(
+                'Pickup Confirmed!',
+                'Your collection request is saved for double weighing.',
+                'DEMO only. No money is transferred. Enter both weights in Activity History.',
+                null
+            );
+            glRenderRequestsHistory();
+            const historyNav = [...document.querySelectorAll('.sidebar .nav-item')]
+                .find(item => item.getAttribute('onclick') && item.getAttribute('onclick').includes("'history'"));
+            glOriginalSwitchView('history', historyNav);
+        };
+
+        glUpdateRoleUI();
+        glRenderRatesForm();
+        // === END ===
+
+        // === GREEN LINK ADDITION: double weighing and fraud rules ===
+        function glRenderRequestsHistory() {
+            const list = document.getElementById('historyList');
+            if (!list) return;
+            list.querySelectorAll('[data-gl-request-id]').forEach(card => card.remove());
+            const sortedRequests = [...glRequests].sort((a, b) => new Date(b.time) - new Date(a.time));
+            for (const request of sortedRequests) {
+                const card = document.createElement('article');
+                card.className = 'card history-activity';
+                card.dataset.glRequestId = request.id;
+
+                const heading = document.createElement('h3');
+                heading.className = 'card-title';
+                heading.style.color = '#fff';
+                heading.textContent = `${request.categories.join(', ')} · Photo scan request`;
+                card.appendChild(heading);
+
+                const date = new Date(request.time);
+                const details = document.createElement('div');
+                details.className = 'history-details';
+                details.append(
+                    createDetail('Estimated total weight', `${request.estimatedWeight} kg`),
+                    createDetail('Pickup address', request.pickupLocation),
+                    createDetail('Collection status', request.status),
+                    createDetail('Date and time', Number.isNaN(date.getTime()) ? 'Date unavailable' : date.toLocaleString())
+                );
+                if (request.myWeight != null) details.appendChild(createDetail('Kabadiwala weight', `${request.myWeight} kg`));
+                if (request.recyclerWeight != null) details.appendChild(createDetail('Recycler weight', `${request.recyclerWeight} kg`));
+                if (request.diffPercent != null) details.appendChild(createDetail('Weight difference', `${request.diffPercent.toFixed(2)}%`));
+                card.appendChild(details);
+
+                if (request.status === 'Pending weighing') {
+                    glRenderWeightControl(card, request, 'Kabadiwala', 'myWeight', 'My weight (kg)');
+                    glRenderWeightControl(card, request, 'Recycler', 'recyclerWeight', 'Recycler weight (kg)');
+                } else if (request.status === 'Flagged: weight mismatch') {
+                    glRenderFaultControl(card, request);
+                } else if (request.status === 'Verified' && Array.isArray(request.payoutBreakdown)) {
+                    glRenderPayoutBreakdown(card, request);
+                }
+                list.appendChild(card);
+            }
+        }
+
+        function glRenderWeightControl(card, request, role, field, labelText) {
+            const controls = document.createElement('div');
+            controls.className = 'history-controls';
+            const label = document.createElement('label');
+            label.textContent = labelText;
+            controls.appendChild(label);
+            if (request[field] != null) {
+                const saved = document.createElement('strong');
+                saved.textContent = `${request[field]} kg saved`;
+                controls.appendChild(saved);
+            } else if (glRole === role) {
+                const input = document.createElement('input');
+                input.type = 'number';
+                input.min = '0.01';
+                input.max = '10000';
+                input.step = '0.01';
+                input.inputMode = 'decimal';
+                input.dataset.glWeight = field;
+                input.setAttribute('aria-label', labelText);
+                input.disabled = !glCanAct(role, 'confirm');
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'scanner-button primary';
+                button.dataset.glAction = 'save-weight';
+                button.dataset.glRole = role;
+                button.textContent = `Save ${role} weight`;
+                button.disabled = !glCanAct(role, 'confirm');
+                controls.append(input, button);
+            } else {
+                const note = document.createElement('span');
+                note.textContent = `Switch to ${role} mode to enter this weight.`;
+                controls.appendChild(note);
+            }
+            card.appendChild(controls);
+        }
+
+        function glRenderFaultControl(card, request) {
+            if (request.strikeApplied) {
+                const note = document.createElement('p');
+                note.className = 'history-controls';
+                note.textContent = `Fault assigned to ${request.faultRole}; one strike applied.`;
+                card.appendChild(note);
+                return;
+            }
+            const controls = document.createElement('div');
+            controls.className = 'history-controls';
+            const label = document.createElement('label');
+            label.textContent = 'Who was at fault?';
+            const select = document.createElement('select');
+            select.dataset.glFaultRole = '';
+            select.setAttribute('aria-label', 'Who was at fault?');
+            select.style.cssText = 'padding:9px;border:1px solid rgba(255,255,255,.16);border-radius:8px;background:#0f172a;color:#fff;';
+            const placeholder = document.createElement('option');
+            placeholder.value = '';
+            placeholder.textContent = 'Select a role';
+            select.appendChild(placeholder);
+            for (const role of ['Kabadiwala', 'Recycler']) {
+                const option = document.createElement('option');
+                option.value = role;
+                option.textContent = role;
+                option.selected = request.faultRole === role;
+                select.appendChild(option);
+            }
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'scanner-button primary';
+            button.dataset.glAction = 'apply-strike';
+            button.textContent = 'Apply strike';
+            controls.append(label, select, button);
+            card.appendChild(controls);
+        }
+
+        function glRenderPayoutBreakdown(card, request) {
+            const breakdown = document.createElement('div');
+            breakdown.className = 'history-controls';
+            breakdown.style.cssText = 'display:block;';
+            const heading = document.createElement('strong');
+            heading.textContent = 'Demo payout breakdown';
+            breakdown.appendChild(heading);
+            for (const item of request.payoutBreakdown) {
+                const line = document.createElement('p');
+                line.style.cssText = 'margin:6px 0;color:var(--text-muted);';
+                line.textContent = `${item.category}: ${item.weightKg} kg × ${formatINR(item.rate)} / kg = ${formatINR(item.total)}`;
+                breakdown.appendChild(line);
+            }
+            const total = document.createElement('p');
+            total.style.cssText = 'margin:8px 0;color:#fff;font-weight:700;';
+            total.textContent = `Demo total: ${formatINR(request.payoutTotal)}`;
+            const note = document.createElement('p');
+            note.style.cssText = 'margin:6px 0;color:var(--neon-gold);';
+            note.textContent = 'Category weights are split evenly for this demo. Demo only. No money is transferred.';
+            breakdown.append(total, note);
+            card.appendChild(breakdown);
+        }
+
+        function glCreatePayoutBreakdown(request) {
+            const categories = request.categories;
+            const validRates = categories
+                .map(category => Number(request.ratesUsed && request.ratesUsed[category]))
+                .filter(rate => Number.isFinite(rate) && rate > 0);
+            const fallbackRate = validRates.length
+                ? validRates.reduce((sum, rate) => sum + rate, 0) / validRates.length
+                : Number(request.fallbackAverageRate);
+            const totalWeight = Number(request.recyclerWeight);
+            let assignedWeight = 0;
+            const breakdown = categories.map((category, index) => {
+                const weightKg = index === categories.length - 1
+                    ? Number((totalWeight - assignedWeight).toFixed(2))
+                    : Number((totalWeight / categories.length).toFixed(2));
+                assignedWeight += weightKg;
+                const postedRate = Number(request.ratesUsed && request.ratesUsed[category]);
+                const rate = Number.isFinite(postedRate) && postedRate > 0 ? postedRate : fallbackRate;
+                return {
+                    category,
+                    weightKg,
+                    rate,
+                    total: Number((weightKg * rate).toFixed(2))
+                };
+            });
+            return {
+                breakdown,
+                payoutTotal: Number(breakdown.reduce((sum, item) => sum + item.total, 0).toFixed(2))
+            };
+        }
+
+        function glHandleWeightSave(card, button) {
+            const request = glRequests.find(item => item.id === card.dataset.glRequestId);
+            if (!request || request.status !== 'Pending weighing') return;
+            const role = button.dataset.glRole;
+            const field = role === 'Kabadiwala' ? 'myWeight' : 'recyclerWeight';
+            if (glRole !== role || !glCanAct(role, 'confirm')) {
+                glShowFeedback(`${role} weighing is blocked while this ID is suspended or banned.`, true);
+                return;
+            }
+            const input = card.querySelector(`[data-gl-weight="${field}"]`);
+            const weight = Number(input.value);
+            if (!Number.isFinite(weight) || weight <= 0 || weight > 10000) {
+                glShowFeedback('Enter a weight greater than 0 and no more than 10,000 kg.', true);
+                input.focus();
+                return;
+            }
+            const updated = { ...request, [field]: Number(weight.toFixed(2)) };
+            if (updated.myWeight != null && updated.recyclerWeight != null) {
+                const differencePercent = Math.abs(updated.recyclerWeight - updated.myWeight) / updated.recyclerWeight * 100;
+                updated.diffPercent = Number(differencePercent.toFixed(2));
+                if (differencePercent <= TOLERANCE_PERCENT) {
+                    const payout = glCreatePayoutBreakdown(updated);
+                    updated.status = 'Verified';
+                    updated.verifiedAt = new Date().toISOString();
+                    updated.payoutBreakdown = payout.breakdown;
+                    updated.payoutTotal = payout.payoutTotal;
+                } else {
+                    updated.status = 'Flagged: weight mismatch';
+                    updated.flaggedAt = new Date().toISOString();
+                }
+            }
+            glSaveRequests(glRequests.map(item => item.id === request.id ? updated : item));
+        }
+
+        function glHandleStrike(card) {
+            const request = glRequests.find(item => item.id === card.dataset.glRequestId);
+            const faultRole = card.querySelector('[data-gl-fault-role]')?.value;
+            if (!request || request.status !== 'Flagged: weight mismatch' || !faultRole) {
+                glShowFeedback('Select who was at fault before applying a strike.', true);
+                return;
+            }
+            if (request.strikeApplied || glFraud[faultRole].processedRequestIds.includes(request.id)) {
+                const reconciled = glRequests.map(item => item.id === request.id
+                    ? { ...item, faultRole, strikeApplied: true }
+                    : item);
+                glSaveRequests(reconciled);
+                return;
+            }
+            const withFault = glRequests.map(item => item.id === request.id
+                ? { ...item, faultRole, strikeApplied: false }
+                : item);
+            if (!glSaveRequests(withFault)) return;
+
+            const nextFraud = {
+                ...glFraud,
+                [faultRole]: { ...glFraud[faultRole] }
+            };
+            const record = nextFraud[faultRole];
+            record.strikes += 1;
+            record.processedRequestIds = [...record.processedRequestIds, request.id];
+            if (record.strikes >= BAN_AFTER_STRIKES) {
+                record.banned = true;
+                record.suspendedUntil = null;
+            } else {
+                record.suspendedUntil = new Date(Date.now() + SUSPEND_DAYS * 24 * 60 * 60 * 1000).toISOString();
+            }
+            if (!glWriteValue(GL_FRAUD_KEY, nextFraud)) return;
+            glFraud = nextFraud;
+            const applied = glRequests.map(item => item.id === request.id
+                ? { ...item, faultRole, strikeApplied: true }
+                : item);
+            glSaveRequests(applied);
+            glUpdateRoleUI();
+            const resultMessage = record.banned
+                ? `${faultRole} permanently banned after ${record.strikes} strikes.`
+                : `${faultRole} ID suspended for ${SUSPEND_DAYS} days, until ${new Date(record.suspendedUntil).toLocaleString()}.`;
+            glShowFeedback(resultMessage, true);
+        }
+
+        document.getElementById('historyList').addEventListener('click', event => {
+            const button = event.target.closest('button[data-gl-action]');
+            if (!button) return;
+            const card = button.closest('[data-gl-request-id]');
+            if (!card) return;
+            if (button.dataset.glAction === 'save-weight') glHandleWeightSave(card, button);
+            if (button.dataset.glAction === 'apply-strike') glHandleStrike(card);
+        });
+
+        const glOriginalRenderHistory = window.renderHistory;
+        window.renderHistory = function () {
+            glOriginalRenderHistory();
+            glRenderRequestsHistory();
+        };
+        glRenderRequestsHistory();
+
+        const glOriginalProcessSale = window.processSale;
+        window.processSale = function () {
+            if (glRole !== 'Kabadiwala') {
+                glShowFeedback('Switch to Kabadiwala mode to create a collection request.', true);
+                return;
+            }
+            if (!glCanAct('Kabadiwala', 'create')) {
+                glShowFeedback('Kabadiwala requests are blocked while this ID is suspended or banned.', true);
+                return;
+            }
+            return glOriginalProcessSale();
+        };
+
+        glUpdateRoleUI();
+        // === END ===
     </script>
 </body>
 
